@@ -15,6 +15,7 @@ def database():
 
 def prepare_history():
     with database() as connection:
+        connection.execute("BEGIN IMMEDIATE")
         connection.execute("""
             CREATE TABLE IF NOT EXISTS turns (
                 id INTEGER PRIMARY KEY,
@@ -22,9 +23,12 @@ def prepare_history():
                 chat_id TEXT NOT NULL,
                 question TEXT NOT NULL,
                 answer TEXT NOT NULL,
-                succeeded INTEGER NOT NULL
+                succeeded INTEGER NOT NULL,
+                language TEXT NOT NULL DEFAULT ''
             )
         """)
+        if "language" not in {column[1] for column in connection.execute("PRAGMA table_info(turns)")}:
+            connection.execute("ALTER TABLE turns ADD COLUMN language TEXT NOT NULL DEFAULT ''")
         connection.execute(
             "CREATE INDEX IF NOT EXISTS turns_by_chat ON turns (browser_id, chat_id, id)"
         )
@@ -33,7 +37,7 @@ def prepare_history():
 def save_turn(browser_id, chat_id, turn):
     with database() as connection:
         connection.execute(
-            "INSERT INTO turns (browser_id, chat_id, question, answer, succeeded) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO turns (browser_id, chat_id, question, answer, succeeded, language) VALUES (?, ?, ?, ?, ?, ?)",
             (browser_id, chat_id, *turn),
         )
 
@@ -41,7 +45,7 @@ def save_turn(browser_id, chat_id, turn):
 def load_turns(browser_id, chat_id):
     with database() as connection:
         return connection.execute(
-            "SELECT question, answer, succeeded FROM turns WHERE browser_id = ? AND chat_id = ? ORDER BY id",
+            "SELECT question, answer, succeeded, language FROM turns WHERE browser_id = ? AND chat_id = ? ORDER BY id",
             (browser_id, chat_id),
         ).fetchall()
 

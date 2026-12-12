@@ -8,7 +8,7 @@ from uuid import uuid4
 import streamlit as st
 from streamlit.errors import StreamlitSecretNotFoundError
 
-from chatbot import ChatError, make_message, stream_reply
+from chatbot import ChatError, make_message, stream_reply, transcribe_voice
 from history import list_chats, load_turns, prepare_history, save_turn
 
 st.set_page_config(page_title="PiPal · Math tutor", page_icon="π", layout="wide", initial_sidebar_state="auto")
@@ -44,6 +44,13 @@ browser_identity = st.components.v2.component(
 chat_scroll = st.components.v2.component(
     "pipal_chat_scroll",
     js=Path(__file__).with_name("chat_scroll.js").read_text(encoding="utf-8"),
+)
+listen = st.components.v2.component(
+    "pipal_listen",
+    html='<button type="button">Listen</button> <small role="status"></small>',
+    js=Path(__file__).with_name("listen.js").read_text(encoding="utf-8"),
+    css="button { font: inherit; font-size: .8rem; color: #216653; background: transparent; "
+        "border: 1px solid #cbd8ce; border-radius: .5rem; padding: .2rem .5rem; cursor: pointer; }",
 )
 with st.container(key="browser_identity"):
     identity = browser_identity(
@@ -108,29 +115,43 @@ with st.container(key="chat_header", horizontal=True, horizontal_alignment="dist
 
 
 def submit():
-    question = st.session_state.question.strip()
-    if not question:
+    message = st.session_state.question
+    if message is None:
         return
+    question = message.text.strip()
     chat_id = st.session_state.chat_id
     chat = st.session_state.chat_states[chat_id]
+    if message.audio is not None:
+        chat["waiting"].append((message.audio.getvalue(), question))
+        return
+    if not question:
+        return
     if (
         not chat["turns"]
         and not chat["active"]
         and not chat["waiting"]
         and question.lower().rstrip(".!") in {"yes", "yeah", "sure", "ok", "okay", "hi", "hello"}
     ):
-        turn = (question, "Send me a maths question. For example, try solving $x^2 - 5x + 6 = 0$.", True)
+        turn = (question, "Send me a maths question. For example, try solving $x^2 - 5x + 6 = 0$.", True, "en")
         save_turn(st.session_state.browser_id, chat_id, turn)
         chat["turns"].append(turn)
         return
     chat["waiting"].append(question)
 
 
-def generate_reply(api_key, history, browser_id, chat_id, question, updates):
+def generate_reply(api_key, history, browser_id, chat_id, incoming, updates):
     """Send updates to the Streamlit session without calling Streamlit in this thread."""
     chunks = []
+    question = incoming if isinstance(incoming, str) else "Voice question"
+    language = ""
     try:
-        for chunk in stream_reply(api_key, history, question):
+        if isinstance(incoming, tuple):
+            audio, typed_text = incoming
+            question, language = transcribe_voice(api_key, audio)
+            if typed_text:
+                question = f"{typed_text}\n\n{question}"
+            updates.put(("transcript", question, language))
+        for chunk in stream_reply(api_key, history, question, language):
             chunks.append(chunk)
             updates.put(chunk)
     except ChatError as error:
@@ -140,7 +161,7 @@ def generate_reply(api_key, history, browser_id, chat_id, question, updates):
     else:
         answer, succeeded = "".join(chunks), True
     try:
-        save_turn(browser_id, chat_id, (question, answer, succeeded))
+        save_turn(browser_id, chat_id, (question, answer, succeeded, language))
     except HistoryError:
         answer, succeeded = "PiPal couldn't save that reply. Please try again.", False
     updates.put((None if succeeded else answer, succeeded))
@@ -156,14 +177,15 @@ def start_next_reply(chat_id, chat):
 
     history = [
         message
-        for earlier_question, answer, succeeded in chat["turns"]
+        for earlier_question, answer, succeeded, _ in chat["turns"]
         if succeeded
         for message in (make_message("user", earlier_question), make_message("model", answer))
     ]
     question = chat["waiting"].pop(0)
     updates = Queue()
     chat["active"] = {
-        "question": question,
+        "question": question if isinstance(question, str) else "Transcribing voice question…",
+        "language": "",
         "answer": "",
         "updates": updates,
     }
@@ -185,9 +207,15 @@ def collect_reply_updates(chat):
             return False
         if isinstance(update, str):
             active["answer"] += update
-            continue
+            return False
+        if len(update) == 3:
+            _, active["question"], active["language"] = update
+            return True
         error, succeeded = update
-        chat["turns"].append((active["question"], active["answer"] if succeeded else error, succeeded))
+        question = active["question"]
+        if question == "Transcribing voice question…":
+            question = "Voice question"
+        chat["turns"].append((question, active["answer"] if succeeded else error, succeeded, active["language"]))
         chat["active"] = None
         return True
 
@@ -219,9 +247,9 @@ def update_replies(show_reply):
 
 def render_conversation(chat):
     active = chat["active"]
-    visible_turns = [(question, answer) for question, answer, _ in chat["turns"]]
+    visible_turns = [(question, answer, language) for question, answer, _, language in chat["turns"]]
     if active:
-        visible_turns.append((active["question"], None))
+        visible_turns.append((active["question"], None, active["language"]))
     with st.container(key="conversation", height=420, border=False, autoscroll=False):
         if not visible_turns:
             st.html("""
@@ -233,7 +261,7 @@ def render_conversation(chat):
             </div>
             """)
 
-        for index, (question, answer) in enumerate(visible_turns):
+        for index, (question, answer, language) in enumerate(visible_turns):
             with st.container(key=f"student_{index}"):
                 st.html('<span class="speaker-label">You</span>')
                 st.text(question)
@@ -244,6 +272,7 @@ def render_conversation(chat):
                     update_replies(show_reply=True)
                 else:
                     st.markdown(answer)
+                    listen(key=f"listen_{selected_chat_id}_{index}", data={"language": language, "index": index})
 
         queued = len(chat["waiting"])
         if queued:
@@ -253,7 +282,7 @@ def render_conversation(chat):
 current_chat = chat_states[selected_chat_id]
 render_conversation(current_chat)
 with st.container(key="composer"):
-    st.chat_input("Ask a math question…", key="question", on_submit=submit)
+    st.chat_input("Ask a math question…", key="question", accept_audio=True, on_submit=submit)
 
 if polling and not current_chat["active"]:
     with st.container(key="reply_updates"):

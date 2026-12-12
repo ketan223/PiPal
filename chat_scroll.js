@@ -20,6 +20,18 @@ export default function ({ data: chatId }) {
         if (!frame) frame = requestAnimationFrame(showNewQuestion);
     }
 
+    function submitRecording(event) {
+        if (event.key !== "Enter" || event.repeat || event.isComposing ||
+            event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+        const composer = document.querySelector(".st-key-composer");
+        const submit = composer?.querySelector('button[aria-label="Submit recording"]');
+        if (!submit || submit.disabled ||
+            (!composer.contains(event.target) && event.target !== document.body)) return;
+        event.preventDefault();
+        submit.click();
+    }
+
+    document.addEventListener("keydown", submitRecording);
     const observer = new MutationObserver(schedule);
     observer.observe(document.querySelector(".stApp") ?? document.body, {
         childList: true,
@@ -28,6 +40,7 @@ export default function ({ data: chatId }) {
     schedule();
     return () => {
         observer.disconnect();
+        document.removeEventListener("keydown", submitRecording);
         cancelAnimationFrame(frame);
     };
 }

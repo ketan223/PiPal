@@ -5,6 +5,13 @@ Completed conversations are stored on the PiPal server in a local SQLite file.
 History is linked to the browser on this app address. Hosting the app with
 persistent history requires a persistent filesystem.
 
+Use the microphone icon in the chat box. When finished speaking, press
+Enter or click the recording's send button. Gemini transcribes the recording. PiPal saves
+the transcript and reply in chat history without saving the recording there.
+Use **Listen** on a completed reply to hear it in a voice available on your
+device. Microphone access requires HTTPS on the hosted app or localhost.
+Voice uses the same Gemini secret as text chat. No FFmpeg setup is needed.
+
 ## Local setup (PowerShell)
 
 Run these commands in the project folder with Python 3.13 installed.
