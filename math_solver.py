@@ -2,11 +2,13 @@
 
 import ast
 import re
+from typing import Literal
 
 import sympy as sp
 from sympy.polys.polyerrors import PolynomialError
 
 MAX_DEGREE = 12
+MAX_CONSTANT_EXPONENT = 256
 
 
 def _parse_polynomial(source: str, variable: sp.Symbol) -> sp.Poly:
@@ -46,7 +48,8 @@ def _parse_polynomial(source: str, variable: sp.Symbol) -> sp.Poly:
             result = left.mul_ground(1 / right.LC())
         elif isinstance(node.op, ast.Pow) and right.degree() <= 0:
             exponent = right.LC()
-            if not exponent.is_Integer or abs(exponent) > MAX_DEGREE:
+            max_exp = MAX_CONSTANT_EXPONENT if left.degree() <= 0 else MAX_DEGREE
+            if not exponent.is_Integer or abs(exponent) > max_exp:
                 raise ValueError("Unsupported exponent")
             power = int(exponent)
             if left.is_zero and power <= 0:
@@ -66,15 +69,28 @@ def _parse_polynomial(source: str, variable: sp.Symbol) -> sp.Poly:
     return read(tree.body)
 
 
-def calculate(operation: str, expression: str, variable: str) -> dict:
+Operation = Literal[
+    "evaluate",
+    "simplify",
+    "expand",
+    "factor",
+    "solve_real",
+    "solve_complex",
+    "differentiate",
+    "integrate",
+]
+
+
+def calculate(operation: Operation, expression: str, variable: str) -> dict:
     """Use SymPy to compute an exact answer for an arithmetic or polynomial problem.
 
     Args:
         operation: One of evaluate, simplify, expand, factor, solve_real, solve_complex,
-            differentiate, or integrate (indefinite integral).
-        expression: Arithmetic or one-variable polynomial using exact numbers, +, -,
-            explicit *, division by a constant, and integer powers. For solve_real
-            or solve_complex, give both sides separated by =.
+            differentiate, or integrate (indefinite integral). Use solve_real unless
+            complex or imaginary solutions are explicitly requested.
+        expression: Raw arithmetic or one-variable polynomial using exact numbers, +, -,
+            explicit *, division by a constant, and integer powers (do not wrap in
+            solve() or diff()). For solve_real or solve_complex, give both sides separated by =.
         variable: The single-letter variable used in the expression, or x for arithmetic.
     """
     unsupported = {"status": "unsupported", "detail": "No result was verified by SymPy."}

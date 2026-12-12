@@ -19,10 +19,23 @@ browser_identity = st.components.v2.component(
     export default function({data, setStateValue}) {
         if (data) return;
         const key = "pipal.browser";
-        let id = window.localStorage.getItem(key);
-        if (!id || !/^[0-9a-f]{32}$/.test(id)) {
-            id = crypto.randomUUID().replaceAll("-", "");
-            window.localStorage.setItem(key, id);
+        const fallbackId = () => {
+            if (globalThis.crypto?.randomUUID) {
+                return globalThis.crypto.randomUUID().replaceAll("-", "");
+            }
+            const bytes = new Uint8Array(16);
+            crypto.getRandomValues(bytes);
+            return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+        };
+        let id = "";
+        try {
+            id = window.localStorage.getItem(key) || "";
+        } catch {}
+        if (!/^[0-9a-f]{32}$/.test(id)) {
+            id = fallbackId();
+            try {
+                window.localStorage.setItem(key, id);
+            } catch {}
         }
         setStateValue("id", id);
     }
@@ -165,18 +178,18 @@ def collect_reply_updates(chat):
     active = chat["active"]
     if not active:
         return False
-    try:
-        update = active["updates"].get_nowait()
-    except Empty:
-        return False
-    if isinstance(update, str):
-        # Each provider chunk gets a render pass before reading the next one.
-        active["answer"] += update
-        return False
-    error, succeeded = update
-    chat["turns"].append((active["question"], active["answer"] if succeeded else error, succeeded))
-    chat["active"] = None
-    return True
+    while True:
+        try:
+            update = active["updates"].get_nowait()
+        except Empty:
+            return False
+        if isinstance(update, str):
+            active["answer"] += update
+            continue
+        error, succeeded = update
+        chat["turns"].append((active["question"], active["answer"] if succeeded else error, succeeded))
+        chat["active"] = None
+        return True
 
 
 chat_states = st.session_state.chat_states
