@@ -83,7 +83,7 @@ def _response_chunks(client, contents: list[types.Content]) -> Iterator[str]:
     )
     function_calls = []
     model_parts = []
-    saw_text = False
+    text_chunks = []
     for chunk in client.models.generate_content_stream(
         model=MODEL,
         contents=contents,
@@ -97,15 +97,17 @@ def _response_chunks(client, contents: list[types.Content]) -> Iterator[str]:
         parts = candidate.content.parts if candidate.content else None
         if not parts:
             continue
-        model_parts.extend(parts)
         for part in parts:
             if part.function_call:
                 function_calls.append(part.function_call)
-            elif part.text and not part.thought:
-                saw_text = True
-                yield part.text
+                model_parts.append(part)
+            elif part.thought:
+                model_parts.append(part)
+            elif part.text:
+                text_chunks.append(part.text)
 
-    if saw_text or not function_calls:
+    if not function_calls:
+        yield from text_chunks
         return
 
     response_parts = []
